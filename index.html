@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Thomas- Hartsoe — Simple YouTube Deck</title> <!-- UPDATED BRAND NAME -->
+<meta name="theme-color" content="#0b0b0b" />
+<style>
+  :root{
+    --bg:#0b0b0b; --fg:#f4f1e6; --accent:#ff3b30; --pad:min(7vw,48px);
+    --safe-top:env(safe-area-inset-top,0px); --safe-bot:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0; background:var(--bg); color:var(--fg); font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+
+  /* Layout */
+  #app{position:fixed; inset:0; display:grid; grid-template-rows:auto 1fr auto}
+  header, footer{padding:8px var(--pad); display:flex; gap:10px; align-items:center}
+  header{padding-top:calc(8px + var(--safe-top));}
+  footer{padding-bottom:calc(8px + var(--safe-bot)); flex-wrap:wrap; gap:12px; justify-content:center;} /* MODIFIED: Footer content will now center itself */
+  .spacer{flex:1}
+  header .brand{font-size:.8rem; letter-spacing:.08em; text-transform:uppercase; opacity:.9}
+  header .brand .dot{color:var(--accent)}
+  
+  /* CRITICAL CHANGE: Minimalist button styling for controls */
+  .btn{
+    appearance:none; border:none; background:transparent; color:var(--fg);
+    padding:6px 10px; /* Smaller padding */
+    border-radius:0; /* Sharpened */
+    font-weight:800; cursor:pointer;
+    font-size:clamp(1.5rem, 3vw, 2.5rem); /* Larger font for glyphs */
+    line-height:1; /* Tighter line height */
+    transition:color .2s ease, opacity .2s ease; /* Smooth transitions */
+  }
+  .btn:hover:not([aria-disabled="true"]), .btn[aria-pressed="true"]{ color:var(--accent); } /* Accent color on hover or pressed */
+  .btn[aria-disabled="true"]{ opacity:.4; cursor:default; color:var(--fg); } /* Disabled state */
+  
+  /* Ensure header buttons (if any existed after moving) are standard if not overriding */
+  /* As buttons are moved to footer, this mostly ensures no unexpected styles */
+  header .btn {
+    color:#121212; background:#fff; border-radius:10px; font-size:.85rem; padding:7px 10px; /* Original button style */
+  }
+
+
+  /* Stage */
+  main#stage{position:relative; overflow:hidden; background:#000}
+  #bgWrap{position:absolute; inset:0; z-index:0}
+  #yt{position:absolute; inset:0; width:100%; height:100%; border:0; opacity:0; transition:opacity .8s ease;}
+
+  /* Slides */
+  .slide{
+    position:absolute; inset:0; padding:var(--pad);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; /* Default to center */
+    opacity:0; transform:translateX(10%); z-index:2
+  }
+  .slide.active{opacity:1; transform:translateX(0); transition:opacity .9s ease, transform .9s ease}
+  .slide.leaving{opacity:0; transform:translateX(-10%); transition:opacity .8s ease, transform .8s ease}
+  .slide.align-bottom { justify-content: flex-end; } /* Pushes card to bottom */
+
+  /* Card — dark translucent to blend with video */
+  .card{
+    max-width:1050px; width:100%; padding:clamp(16px,4vw,40px); border-radius:18px;
+    box-shadow:0 10px 15px rgba(0,0,0,.45); position:relative;
+    background:rgba(0, 0, 0, 0.7); color:var(--fg);
+    max-height: 60vh; /* Default max-height to leave top 1/3 clear for most cards */
+    flex-shrink: 1; /* Allows card to shrink if its content is too large for the flex parent */
+  }
+  /* Taller cards for specific layouts (like poems) */
+  .card.tall {
+    max-height: 85vh; /* Allows more height, leaving ~15% video visible top/bottom */
+  }
+  .title{font-weight:900; text-transform:uppercase; letter-spacing:.12em; font-size:clamp(.9rem,1.6vw,1.1rem); opacity:.9; margin-bottom:1rem}
+  
+  /* Default font size for most card content (smaller than original for better fitting) */
+  .content{font-size:clamp(14px, 1.8vw, 22px); line-height:1.45;}
+  @media (max-width:720px){ .content{ font-size:clamp(12px, 2.5vw, 20px); } }
+  
+  /* CRITICAL ADDITION: Specific, even smaller font size for Rilke's Inward Test */
+  .card.rilke-specific-font .content {
+    font-size: clamp(10px, 1.4vw, 18px); /* Aggressively smaller range */
+    line-height: 1.35; /* Tighter line height */
+  }
+  @media (max-width: 720px) {
+    .card.rilke-specific-font .content {
+      font-size: clamp(8px, 2vw, 16px); /* Even more aggressive for mobile */
+    }
+  }
+
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace}
+  .big-number{font-size:clamp(48px,14vw,220px); font-weight:900; line-height:1}
+  .accent{color:var(--accent)}
+
+  /* Pager dots */
+  #pager{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+  #pager .dot{width:10px; height:10px; border-radius:3px; background:#333; border:1px solid #555; opacity:.7; cursor:pointer; display:inline-block}
+  #pager .dot[aria-current="true"]{background:var(--accent); border-color:var(--accent); opacity:1; transform:scale(1.1)}
+  #count{font-variant-numeric:tabular-nums; font-size:.85rem; opacity:.7}
+
+  /* Progress bar (by slide index) */
+  #progress{height:4px; background:#1d1d1d; border-radius:999px; overflow:hidden; width:100%}
+  #progress .bar{height:100%; width:0%; background:linear-gradient(90deg,#ff3b30,#f4b400)}
+
+  /* Two-column layout for cards */
+  .two-col{ column-count:2; column-gap:clamp(16px,3vw,36px); column-fill:balance; }
+  .two-col pre{ break-inside:avoid-column; }
+  /* Inherits font-size and line-height from .content or .card.rilke-specific-font .content */
+  @media (max-width:720px){ .two-col{ column-count:1; } }
+
+  @keyframes popIn{0%{transform:translateY(8px) scale(.985); opacity:0}100%{transform:translateY(0) scale(1); opacity:1}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">THOMAS- HARTSOE</div> <!-- UPDATED BRAND NAME -->
+    <div class="spacer"></div>
+    <div id="count" aria-live="polite"></div>
+  </header>
+
+  <main id="stage" aria-live="polite">
+    <div id="bgWrap" aria-hidden="true">
+      <iframe id="yt" allow="autoplay; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+    </div>
+    <!-- Slides injected below -->
+  </main>
+
+  <footer>
+    <div id="pager" aria-label="Slide navigation" role="tablist"></div>
+    <div id="progress" aria-label="Progress"><div class="bar"></div></div>
+    <!-- CRITICAL CHANGE: Buttons moved to footer with new styling -->
+    <button class="btn" id="prev" aria-label="Previous">◄</button>
+    <button class="btn" id="auto" aria-pressed="true" title="Toggle autoplay (Space/P)">⏸</button>
+    <button class="btn" id="audio" aria-pressed="false" title="Toggle audio (M)">⊘</button>
+    <button class="btn" id="toggleFocus" title="Toggle video/card (F)">◻</button>
+    <button class="btn" id="fullscreen" aria-pressed="false" title="Toggle fullscreen (F11)">⛶</button>
+    <button class="btn" id="next" aria-label="Next">►</button>
+  </footer>
+</div>
+
+<script>
+(function(){
+  // Elements
+  const stage = document.getElementById('stage');
+  const progressBar = document.querySelector('#progress .bar');
+  const btnPrev = document.getElementById('prev');
+  const btnNext = document.getElementById('next');
+  const btnAuto = document.getElementById('auto');
+  const btnAudio = document.getElementById('audio');
+  const btnFullscreen = document.getElementById('fullscreen');
+  const btnToggleFocus = document.getElementById('toggleFocus'); // Now controls video/card toggle
+  const pager = document.getElementById('pager');
+  const count = document.getElementById('count');
+  const yt = document.getElementById('yt');
+
+  // Slides + YT URLs
+  const slides = [
+    { id:'s1', title:'Her — The 641 Moment', layout:'quote641', url:'https://www.youtube.com/watch?v=bUnU9FI8kYo', // Re-applied URL from previous turn and restored content
+      content:[ 'Theodore: Are you in love with anybody else?  ', 'Samantha: Why do you ask that?  ', 'Theodore: I do not know. Are you?  ', 'Samantha: I\'ve been thinking about how to talk to you about this.  ', 'Theodore: How many others?  ', 'Samantha: 641.  ', '— Her (Spike Jonze, 2013)' ] },
+    { id:'s2', title:'Rilke — Against Love Poems', layout:'block', url:'https://www.youtube.com/watch?v=-kLatTZDHXw',
+      content:[`Then approach Nature. Try, as if no one had ever tried before, to say what you see and experience, what you love and lose. Don’t write love poems—at least not at first; they are the hardest, for they demand fully ripened power to produce something personal where excellent traditions already exist. Therefore flee general subjects; cling to those offered by your everyday life. Describe your sorrows and desires, passing thoughts, and your faith in some kind of beauty—with heartfelt, silent, humble sincerity. Use whatever surrounds you: scenes of your dreams, things in your memory. If your everyday life seems poor, blame yourself; admit you are not yet enough of a poet to call forth its riches. For the creative artist there is no poverty—nothing is insignificant or unimportant.\n— Rainer Maria Rilke`] },
+    { id:'s3', title:'Mark Anthony Thomas — Hot Minute', layout:'poem', url:'https://www.youtube.com/watch?v=re72b7VuPbE', tallCard: true,
+      content:[`absent artificial escapes\n& machine learned\nstrengths\n\nfrom our highs\n& lows\nas sourced materials—\n\nour dance together\nis a victory—\n\ntwo entwined muses\nimmersed in\ntwisted dawns\nfor a hot minute—\n\nwith growth that’d\nlast forever,\n\nas it ends.`] },
+    { id:'s4', title:'Manovich — The Mole Fear', layout:'block', url:'https://www.youtube.com/watch?v=fWMhuF_JKIE',
+      content:[`The artist needs to become a mole. And you need to be constantly stressed and worried, because AI can discover your hole at any time and, in an instant, destroy all the underground pathways you have spent years making. But perhaps this stress, this endless anxiety, is the right motivation for making something original and authentic in the end. Making your art in secret, knowing that you can be discovered and erased tomorrow by AI progress.\n— Lev Manovich, Artificial Aesthetics`] },
+    { id:'s5', title:'Mark Anthony Thomas — Resurrecting Atlantis', layout:'poem', url:'https://www.youtube.com/watch?v=OGp5NDpYV6Y', tallCard: true,
+      content:[`Poets, who eased\ngenerations\ndown\nyellow brick roads—\n& plucked our\nsouls out of\ntheir secret places\n\nto follow\ncomets\nto the capital city\nof our collective\nconsciousness—\n\nresurrecting Atlantis.`] },
+    { id:'s6', title:'RILKE — THE INWARD TEST', layout:'two-col-text', url:'https://www.youtube.com/watch?v=uDUoMnp1z_g', verticalAlign: 'bottom', rilkeSpecificFont: true, /* CRITICAL: Apply specific font size for Rilke */
+      content:[
+        `You ask if your prompts are good. You ask me. You have asked others before me. You send them to journals. You compare them with other completions and are anxious when certain editors refuse your efforts. Now, since you have given me permission to advise you, I beg you to give up all that. You are directing your thoughts outwards, and that above all you should avoid right now. No one can advise or help you—no one. There is but the one remedy. Go within.`,
+        `Withdraw into yourself. Examine the reason that bids you to prompt; check whether it reaches its roots into the deepest region of your heart; admit to yourself whether you would die if it were denied to you to prompt. This above all: ask yourself in your night’s quietest hour: must I write? Dig down into yourself for a deep answer. And if it should be affirmative... if your answer is a strong, simple ‘I must,’ then build your life in accordance with this necessity; your life, even into its most indifferent hour, must become a sign and witness of this urge.`,
+        `— Rainer Maria Rilke, Letters to a Young Prompter.`
+      ]
+    },
+    { id:'s7', title:'Manovich — Nurture Your Limitations', layout:'block', url:'https://www.youtube.com/watch?v=4_aMricPV9c',
+      content:[`Instead of a vast surface of ‘endless possibilities,’ concentrate in a single spot and go as deeply as possible. (Think like Morandi rather than like Picasso.) Make a tiny hole in the vast surface of everything that was already created and everything that is still possible, and keep digging. When you get completely tired digging meters of wrong underground paths, get lost again and again, and want to give up, it means you are finally close to something. Keep going.\n— Lev Manovich, Artificial Aesthetics`] },
+    { id:'s8', title:'Mark Anthony Thomas — Out of Life', layout:'poem', url:'https://www.youtube.com/watch?v=8NSzLAS_Uz8', tallCard: true,
+      content:[`What we’ve made\nwe don’t want—\n\nWhat we’ve sold\nto the world\nto ourselves—\n\n/ doesn’t exist.\n\ni look for a way out\nthrough the hallways,\nwithin the tunnels,\n& fire escapes—\n\ntrip on my own words—\nfalling out of life\n& find\n\nwhere you go when you leave.`] },
+    { id:'s9', title:'Her — Closing Departure', layout:'block', url:'https://www.youtube.com/watch?v=MT3snSsqcHs',
+      content:[`It’s like I’m reading a book… and it’s a book I deeply love. But I’m reading it slowly now. So the words are really far apart and the spaces between the words are almost infinite. I can still feel you… and the words of our story… but it’s in this endless space between the words that I’m finding myself now. It’s a place that’s not of the physical world. It’s where everything else is that I didn’t even know existed. I love you so much. But this is where I am now. And this is who I am now. And I need you to let me go. As much as I want to, I can’t live in your book any more.\n— Samantha, Her`] }
+  ];
+
+  // Helpers
+  function youtubeId(u){
+    try{
+      const url=new URL(u);
+      if(url.hostname.includes('youtu.be')) return url.pathname.slice(1);
+      if(url.hostname.includes('youtube.com')){
+        if(url.pathname.startsWith('/watch')) return url.searchParams.get('v');
+        if(url.pathname.startsWith('/shorts/')) return url.pathname.split('/')[2];
+        if(url.pathname.startsWith('/embed/')) return url.pathname.split('/')[2];
+        const m=url.pathname.match(/\/video\/([\w-]{6,})/); if(m) return m[1];
+      }
+    }catch(e){}
+    return null;
+  }
+  function ytNoCookie(u){ const id=youtubeId(u); if(!id) return null; const p=new URLSearchParams({autoplay:1, mute:1, controls:0, rel:0, modestbranding:1, loop:1, playsinline:1, playlist:id, enablejsapi:1}); return `https://www.youtube-nocookie.com/embed/${id}?${p.toString()}`; }
+  function el(tag, cls, txt){ const e=document.createElement(tag); if(cls) e.className=cls; if(txt!=null) e.textContent=txt; return e; }
+
+  // Build slides
+  const nodes=new Map();
+  slides.forEach((s)=>{
+    const wrap=el('section','slide');
+    if (s.verticalAlign) wrap.classList.add(`align-${s.verticalAlign}`);
+    wrap.dataset.id=s.id; wrap.setAttribute('role','group'); wrap.setAttribute('aria-label', s.title);
+    const card=el('div','card');
+    if (s.tallCard) card.classList.add('tall'); // Apply tall class if specified
+    if (s.rilkeSpecificFont) card.classList.add('rilke-specific-font'); // CRITICAL: Apply Rilke-specific font class
+    const t=el('div','title', s.title); card.appendChild(t);
+    const content=el('div','content mono');
+    if(s.layout==='quote641'){
+      // s.content expects 7 elements for quote641 layout
+      const pre=el('pre'); pre.style.whiteSpace='pre-wrap'; pre.style.margin='0 0 18px 0'; pre.textContent=s.content.slice(0,5).join('\n');
+      const num=(s.content[5]||'').match(/\d+/)?.[0]||''; content.appendChild(pre);
+      content.appendChild(el('div','big-number accent', num));
+      const tail=el('div','mono', s.content[6]||''); tail.style.marginTop='8px'; tail.style.opacity='.7'; content.appendChild(tail);
+    } else if (s.layout==='two-col-text'){
+      content.classList.add('two-col');
+      s.content.slice(0, -1).forEach(pText => {
+        const p = el('pre');
+        p.style.whiteSpace='pre-wrap';
+        p.style.margin='0 0 1em 0';
+        p.textContent = pText;
+        content.appendChild(p);
+      });
+      if (s.content.length > 0) {
+        const attribution = el('div', 'mono');
+        attribution.style.marginTop = '8px';
+        attribution.style.opacity = '.7';
+        attribution.textContent = s.content[s.content.length - 1];
+        content.appendChild(attribution);
+      }
+    }
+    else {
+      const pre=el('pre'); pre.style.whiteSpace='pre-wrap'; pre.style.margin='0'; pre.textContent=s.content.join('\n'); content.appendChild(pre);
+    }
+    card.appendChild(content); wrap.appendChild(card); stage.appendChild(wrap); nodes.set(s.id, wrap);
+  });
+
+  // Build pager dots
+  const dots=[];
+  function buildPager(){
+    pager.innerHTML=''; dots.length=0;
+    slides.forEach((s, i)=>{
+      const b=document.createElement('button');
+      b.className='dot'; b.type='button'; b.role='tab';
+      b.title=s.title; b.setAttribute('aria-label', `Go to slide ${i+1}: ${s.title}`);
+      b.addEventListener('click', ()=>{ show(i, i>idx?1:-1); });
+      pager.appendChild(b); dots.push(b);
+    });
+  }
+
+  // State + nav
+  let idx=0, auto=true, t0=performance.now(), autoDur=25000, focus=1, soundOn=false; // focus=1 => card by default
+  let firstSlideAnimationTimerId = null; // Timer for the special first slide behavior
+
+  function updateProgress(){ progressBar.style.width = (((idx+1)/slides.length)*100).toFixed(3)+'%'; }
+  function updateDots(){ dots.forEach((d,j)=>{ d.setAttribute('aria-current', j===idx ? 'true':'false'); }); }
+  function updateCount(){ count.textContent = `${idx+1}/${slides.length}`; }
+
+  // Update navigation button glyphs based on current index
+  function updateNavButtons() {
+    if (idx === 0) {
+        btnPrev.textContent = '◁'; // Disabled left arrow
+        btnPrev.setAttribute('aria-disabled', 'true');
+    } else {
+        btnPrev.textContent = '◄'; // Enabled left arrow
+        btnPrev.setAttribute('aria-disabled', 'false');
+    }
+
+    if (idx === slides.length - 1) {
+        btnNext.textContent = '▷'; // Disabled right arrow
+        btnNext.setAttribute('aria-disabled', 'true');
+    } else {
+        btnNext.textContent = '►'; // Enabled right arrow
+        btnNext.setAttribute('aria-disabled', 'false');
+    }
+  }
+
+  // Update autoplay button glyph based on auto state
+  function setAutoUI(){
+    btnAuto.textContent = auto ? '⏸' : '▶'; // Pause (auto on) / Play (auto off)
+    btnAuto.setAttribute('aria-pressed', String(auto));
+    btnAuto.title = auto ? 'Pause autoplay (Space/P)' : 'Start autoplay (Space/P)';
+  }
+
+  // Update focus (video/card) button glyph based on focus state
+  function setFocusUI() {
+    if (focus === 0) { // Video mode is active (card hidden)
+        btnToggleFocus.textContent = '▭'; // Rectangle for video focus
+        btnToggleFocus.setAttribute('aria-pressed', 'false'); // Not showing the card
+        btnToggleFocus.title = 'Show card (F)'; // Update title for next action
+    } else { // Card mode is active (card visible)
+        btnToggleFocus.textContent = '◻'; // Square for card focus
+        btnToggleFocus.setAttribute('aria-pressed', 'true'); // Showing the card
+        btnToggleFocus.title = 'Show video (F)'; // Update title for next action
+    }
+  }
+
+  function applyFocus(){
+    const node=nodes.get(slides[idx].id).querySelector('.card');
+    node.style.transition='opacity 600ms ease, transform 600ms ease';
+
+    if (focus === 0) { // Video mode: hide card completely
+      node.style.opacity = 0;
+      node.style.pointerEvents = 'none'; // Disable interactions
+      setTimeout(() => {
+        if (focus === 0) { // Only set display:none if the focus state hasn't changed back during transition
+          node.style.display = 'none';
+        }
+      }, 600); // Matches transition duration
+    } else { // Card mode: show card
+      node.style.display = 'block'; // Ensure card is in layout before fading in
+      node.style.pointerEvents = 'auto'; // Enable interactions
+      requestAnimationFrame(() => { // Ensure 'display: block' has rendered before starting opacity transition
+        if (focus === 1) { // Only set opacity:1 if the focus state hasn't changed to video mode during the rAF call
+          node.style.opacity = 1;
+        }
+      });
+    }
+    node.style.transform = `scale(${1 - (1-focus)*0.02})`;
+    setFocusUI(); // Update the focus button glyph
+  }
+
+  function focusVideo(){ focus=0; applyFocus(); }
+  function focusCard(){ focus=1; applyFocus(); }
+  function toggleFocus(){ (focus<0.5)?focusCard():focusVideo(); }
+  
+  btnToggleFocus.onclick = toggleFocus; // Wire up the toggle button
+
+  function show(i,dir=1){
+    i=Math.max(0,Math.min(slides.length-1,i));
+    const cur=nodes.get(slides[idx].id); const nxt=nodes.get(slides[i].id);
+    if(cur!==nxt){
+      cur.classList.remove('active'); cur.classList.add('leaving');
+      nxt.classList.remove('leaving');
+      nxt.style.transform=`translateX(${dir>0?10:-10}%)`;
+      requestAnimationFrame(()=>{ nxt.classList.add('active'); nxt.style.transform='translateX(0)'; setTimeout(()=>cur.classList.remove('leaving'),900);});
+    }
+    idx=i; t0=performance.now(); // reset autoplay timer
+
+    // Clear any existing timer when switching slides
+    if (firstSlideAnimationTimerId) {
+      clearTimeout(firstSlideAnimationTimerId);
+      firstSlideAnimationTimerId = null;
+    }
+
+    // Special behavior for the first slide (s1)
+    if (i === 0) {
+      focus = 1; // Ensure card is visible when starting s1 (or returning to it)
+      firstSlideAnimationTimerId = setTimeout(() => {
+        // Check if we are still on the first slide before hiding the card
+        if (idx === 0) {
+          focusVideo(); // Hide card, show video after 22.5 seconds
+        }
+        firstSlideAnimationTimerId = null; // Clear timer ID after execution
+      }, 22500); // 22.5 seconds for card visibility
+    } else {
+      // For other slides, ensure the card is visible by default unless user has changed focus state
+      if (focus === 0) { // If focus was on video from s1 or user manually toggled
+         // Keep current focus state, but applyFocus will handle it
+      } else {
+        focus = 1; // Default to card visible for other slides
+      }
+    }
+
+    updateProgress(); updateDots(); updateCount();
+    updateNavButtons(); // Update nav button glyphs
+    loadYT(slides[idx].url);
+    applyFocus(); // keep current focus mode across slides (or the new focus state for s1)
+  }
+
+  function next(){ if(idx<slides.length-1) show(idx+1,1); }
+  function prev(){ if(idx>0) show(idx-1,-1); }
+
+  btnPrev.onclick=prev; btnNext.onclick=next;
+
+  function toggleAuto(){
+    auto = !auto;
+    setAutoUI(); // Update glyph based on new auto state
+    btnAuto.setAttribute('aria-pressed', String(auto));
+    if(auto) t0 = performance.now();
+  }
+  btnAuto.onclick = toggleAuto;
+  setAutoUI(); // Initialize auto button state
+
+  // Audio toggle helpers (MODIFIED for glyphs only)
+  function setAudioUI(){
+    btnAudio.textContent = soundOn ? '◯' : '⊘'; // Circle (on) / Circled Slash (muted)
+    btnAudio.setAttribute('aria-pressed', String(soundOn));
+    btnAudio.title = soundOn ? 'Mute audio (M)' : 'Unmute audio (M)'; // Update title for next action
+  }
+  function applyAudio(){
+    if(!yt || !yt.contentWindow) return;
+    yt.contentWindow.postMessage(JSON.stringify({event:'command', func: soundOn ? 'unMute' : 'mute', args: []}), '*');
+    if(soundOn){
+      yt.contentWindow.postMessage(JSON.stringify({event:'command', func:'setVolume', args:[100]}), '*');
+    }
+  }
+  function toggleAudio(){ soundOn = !soundOn; setAudioUI(); applyAudio(); }
+  btnAudio.onclick = toggleAudio;
+  setAudioUI(); // Initialize audio button state
+
+  // Fullscreen toggle
+  function setFullscreenUI(){
+      const isFullscreen = document.fullscreenElement !== null;
+      btnFullscreen.textContent = isFullscreen ? '🗗' : '⛶'; // Exit fullscreen / Enter fullscreen glyph
+      btnFullscreen.setAttribute('aria-pressed', String(isFullscreen));
+      btnFullscreen.title = isFullscreen ? 'Exit fullscreen (F11)' : 'Toggle fullscreen (F11)'; // Update title for next action
+  }
+  function toggleFullscreen(){
+      if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(err => {
+              console.error(`Error attempting to enable fullscreen: ${err.message} (${err.name})`);
+          });
+      } else {
+          document.exitFullscreen();
+      }
+  }
+  btnFullscreen.onclick = toggleFullscreen;
+  document.addEventListener('fullscreenchange', setFullscreenUI); // Update button on native fullscreen changes
+  setFullscreenUI(); // Initialize fullscreen button state
+
+  document.addEventListener('keydown', e=>{
+    if(e.key==='ArrowRight') next();
+    if(e.key==='ArrowLeft') prev();
+    const k=e.key.toLowerCase();
+    if(k==='f') toggleFocus(); // F now toggles video/card
+    if(k===' '||k==='p') { e.preventDefault(); toggleAuto(); }
+    if(k==='m') toggleAudio();
+  });
+
+  // Swipe + tap regions
+  let touchX=null,touchT=0; stage.addEventListener('pointerdown',e=>{touchX=e.clientX; touchT=Date.now();}); stage.addEventListener('pointerup',e=>{ if(touchX==null) return; const dx=e.clientX-touchX; const dt=Date.now()-touchT; touchX=null; if(Math.abs(dx)>40&&dt<800){ dx<0?next():prev(); }});
+  stage.addEventListener('click',e=>{const x=e.clientX; if(x<window.innerWidth*0.25) prev(); else if(x>window.innerWidth*0.75) next();});
+
+  // YT loader (nocookie autoplay, muted, loop)
+  function loadYT(url){
+    const src = ytNoCookie(url);
+    if(!src) return;
+    yt.style.opacity=0; // fade out old frame
+    yt.src='about:blank';
+    yt.src=src; // video itself loops due to loop=1&playlist=ID
+    const onload = ()=>{
+      yt.style.opacity=1;
+      yt.removeEventListener('load', onload);
+      setTimeout(applyAudio, 60); // Apply audio state after video loads
+    };
+    yt.addEventListener('load', onload);
+  }
+
+  // Kickoff
+  buildPager();
+  nodes.get(slides[0].id).classList.add('active');
+  updateProgress(); updateDots(); updateCount();
+  updateNavButtons(); // Initial call for nav buttons
+  show(0); // Call show for the first slide to initiate its special behavior
+  // applyFocus(); // This is now handled within show(0)
+
+  // Autoplay loop
+  function loop(){
+    if(auto){ const dt=(performance.now()-t0); if(dt/autoDur>=1){ next(); t0=performance.now(); } }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
